@@ -140,9 +140,11 @@ The STM32F767 can also support SSL via an HTTPS connection.  If you want to use 
 ```UseSSL```
 This makes the following changes to the project:
 
+```
 Raised SYSCLK to 216 MHz (Scale 1 + over-drive)
 Enabled TLS session cache
 Switched responses to HTTP/1.1 keep-alive
 Slowed button polling to 750 ms
 Disabled slow DHE suites; prefer AES-GCM
 Enlarged TCP window/send buffers; pump LwIP more aggressively in the loop
+```
