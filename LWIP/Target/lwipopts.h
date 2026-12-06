@@ -56,21 +56,34 @@
 /* F767 has no SRAM at 0x3000xxxx (that is an H7 address). Use the default
  * lwIP heap in internal SRAM instead of a fixed absolute pointer. */
 /* #define LWIP_RAM_HEAP_POINTER 0x30004000 */
-/* Heap must be larger than TCP_SND_BUF for HTTP + DHCP */
-#define MEM_SIZE (16 * 1024)
+/* TLS handshakes need a large lwIP heap (mbedTLS platform alloc uses it) */
+#define MEM_SIZE (96 * 1024)
 
 /*----- Value in opt.h for LWIP_DHCP: 0 -----*/
 #define LWIP_DHCP 1
+/* HTTPS / ALTCP + mbedTLS */
+#define LWIP_ALTCP 1
+#define LWIP_ALTCP_TLS 1
+#define LWIP_ALTCP_TLS_MBEDTLS 1
+#define HTTPD_ENABLE_HTTPS 1
+#define MEMP_NUM_ALTCP_PCB 12
+#define MEMP_NUM_TCP_PCB 12
+#define MEMP_NUM_TCP_PCB_LISTEN 8
+#define MEMP_NUM_TCP_SEG 48
+#define MEMP_NUM_PBUF 32
+#define PBUF_POOL_SIZE 24
+/* Enable TLS session cache so browsers reuse sessions (huge win with RSA certs) */
+#define ALTCP_MBEDTLS_SESSION_CACHE_TIMEOUT_SECONDS 60
 /*----- Value in opt.h for LWIP_ETHERNET: LWIP_ARP || PPPOE_SUPPORT -*/
 #define LWIP_ETHERNET 1
 /*----- Value in opt.h for LWIP_DNS_SECURE: (LWIP_DNS_SECURE_RAND_XID | LWIP_DNS_SECURE_NO_MULTIPLE_OUTSTANDING | LWIP_DNS_SECURE_RAND_SRC_PORT) -*/
 #define LWIP_DNS_SECURE 7
 /*----- Default Value for TCP_MSS: 536 ---*/
 #define TCP_MSS 1460
-/*----- Default Value for TCP_SND_BUF: 2920 ---*/
-#define TCP_SND_BUF 5840
-/*----- Default Value for TCP_SND_QUEUELEN: 17 ---*/
-#define TCP_SND_QUEUELEN 16
+/* Must be >= MBEDTLS_SSL_MAX_CONTENT_LEN or TLS RX can stall */
+#define TCP_WND (8 * TCP_MSS)
+#define TCP_SND_BUF (8 * TCP_MSS)
+#define TCP_SND_QUEUELEN (4 * (TCP_SND_BUF) / (TCP_MSS))
 /*----- Value in opt.h for LWIP_NETIF_LINK_CALLBACK: 0 -----*/
 #define LWIP_NETIF_LINK_CALLBACK 1
 /*----- Value in opt.h for LWIP_NETCONN: 1 -----*/
@@ -89,6 +102,8 @@
 #define HTTPD_USE_CUSTOM_FSDATA 1
 /* Replace SSI tags instead of appending after them (needed for clean JSON/status) */
 #define LWIP_HTTPD_SSI_INCLUDE_TAG 0
+/* Keep-alive avoids a full RSA handshake on every /btn.json poll */
+#define LWIP_HTTPD_SUPPORT_11_KEEPALIVE 1
 /*----- Value in opt.h for LWIP_STATS: 1 -----*/
 #define LWIP_STATS 0
 /*----- Value in opt.h for CHECKSUM_GEN_IP: 1 -----*/

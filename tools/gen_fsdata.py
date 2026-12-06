@@ -60,7 +60,7 @@ a.btn{display:inline-block;margin:0.35rem 0.35rem 0.35rem 0;padding:0.55rem 0.9r
       .then(function (r) { return r.json(); })
       .then(function (j) { apply(!!j.pressed); })
       .catch(function () { /* ignore transient errors while polling */ })
-      .then(function () { setTimeout(poll, 150); });
+      .then(function () { setTimeout(poll, 750); });
   }
   poll();
 })();
@@ -97,8 +97,9 @@ def http_payload(
         f"Content-Length: {len(body_bytes)}\r\n" if include_content_length else ""
     )
     header = (
-        "HTTP/1.0 200 OK\r\n"
+        "HTTP/1.1 200 OK\r\n"
         "Server: lwIP/2.1.2\r\n"
+        "Connection: keep-alive\r\n"
         "Cache-Control: no-cache\r\n"
         f"{length_line}"
         f"Content-Type: {content_type}\r\n"

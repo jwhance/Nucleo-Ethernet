@@ -29,6 +29,8 @@
 #include "lwip/apps/httpd.h"
 #include "lwip/dhcp.h"
 #include "lwip/netif.h"
+#include "lwip/altcp_tls.h"
+#include "server_certs.h"
 /* USER CODE END Includes */
 
 /* Private typedef -----------------------------------------------------------*/
@@ -60,7 +62,7 @@ PCD_HandleTypeDef hpcd_USB_OTG_FS;
 osThreadId_t defaultTaskHandle;
 const osThreadAttr_t defaultTask_attributes = {
   .name = "defaultTask",
-  .stack_size = 512 * 4,
+  .stack_size = 2048 * 4, /* TLS handshake needs a larger stack */
   .priority = (osPriority_t) osPriorityNormal,
 };
 /* Definitions for ledBlinkTimer */
@@ -200,19 +202,20 @@ void SystemClock_Config(void)
   /** Configure the main internal regulator output voltage
   */
   __HAL_RCC_PWR_CLK_ENABLE();
-  __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE3);
+  __HAL_PWR_VOLTAGESCALING_CONFIG(PWR_REGULATOR_VOLTAGE_SCALE1);
 
   /** Initializes the RCC Oscillators according to the specified parameters
   * in the RCC_OscInitTypeDef structure.
+  * 8 MHz HSE /4 *216 /2 = 216 MHz SYSCLK (needed for usable RSA-TLS)
   */
   RCC_OscInitStruct.OscillatorType = RCC_OSCILLATORTYPE_HSE;
   RCC_OscInitStruct.HSEState = RCC_HSE_BYPASS;
   RCC_OscInitStruct.PLL.PLLState = RCC_PLL_ON;
   RCC_OscInitStruct.PLL.PLLSource = RCC_PLLSOURCE_HSE;
   RCC_OscInitStruct.PLL.PLLM = 4;
-  RCC_OscInitStruct.PLL.PLLN = 96;
+  RCC_OscInitStruct.PLL.PLLN = 216;
   RCC_OscInitStruct.PLL.PLLP = RCC_PLLP_DIV2;
-  RCC_OscInitStruct.PLL.PLLQ = 4;
+  RCC_OscInitStruct.PLL.PLLQ = 9;
   RCC_OscInitStruct.PLL.PLLR = 2;
   if (HAL_RCC_OscConfig(&RCC_OscInitStruct) != HAL_OK)
   {
@@ -232,10 +235,10 @@ void SystemClock_Config(void)
                               |RCC_CLOCKTYPE_PCLK1|RCC_CLOCKTYPE_PCLK2;
   RCC_ClkInitStruct.SYSCLKSource = RCC_SYSCLKSOURCE_PLLCLK;
   RCC_ClkInitStruct.AHBCLKDivider = RCC_SYSCLK_DIV1;
-  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV2;
-  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV1;
+  RCC_ClkInitStruct.APB1CLKDivider = RCC_HCLK_DIV4;
+  RCC_ClkInitStruct.APB2CLKDivider = RCC_HCLK_DIV2;
 
-  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_3) != HAL_OK)
+  if (HAL_RCC_ClockConfig(&RCC_ClkInitStruct, FLASH_LATENCY_7) != HAL_OK)
   {
     Error_Handler();
   }
@@ -541,8 +544,9 @@ u16_t SsiHandler(int iIndex, char *pcInsert, int iInsertLen)
   {
     const uint8_t pressed =
         (HAL_GPIO_ReadPin(USER_Btn_GPIO_Port, USER_Btn_Pin) == GPIO_PIN_SET) ? 1U : 0U;
+    /* Fixed width keeps Content-Length / keep-alive behavior predictable */
     n = snprintf(pcInsert, (size_t)iInsertLen,
-                 "{\"pressed\":%s}", pressed ? "true" : "false");
+                 "{\"pressed\":%s}", pressed ? "true " : "false");
     if (n < 0)
     {
       return 0;
@@ -594,7 +598,21 @@ void StartDefaultTask(void *argument)
   }
 
   MX_LWIP_Init();
-  httpd_init();
+
+  {
+    struct altcp_tls_config *conf = altcp_tls_create_config_server_privkey_cert(
+        server_key_pem, server_key_pem_len,
+        NULL, 0,
+        server_cert_pem, server_cert_pem_len);
+    if (conf == NULL)
+    {
+      uart_buf_len = sprintf(uart_buf, "TLS config failed\r\n");
+      HAL_UART_Transmit(&huart3, (uint8_t *)uart_buf, uart_buf_len, 100);
+      Error_Handler();
+    }
+    httpd_inits(conf);
+  }
+
   http_set_cgi_handlers(&led_cgi, 1);
   http_set_ssi_handler(SsiHandler, ssi_tags, 1);
 
@@ -603,7 +621,12 @@ void StartDefaultTask(void *argument)
 
   for (;;)
   {
-    MX_LWIP_Process();
+    /* Pump the stack several times before yielding so TLS can make progress
+     * during long RSA private-key operations without starving RX/TX. */
+    for (int i = 0; i < 8; i++)
+    {
+      MX_LWIP_Process();
+    }
 
     if (!dhcp_ok && dhcp_supplied_address(&gnetif))
     {
@@ -620,7 +643,7 @@ void StartDefaultTask(void *argument)
 
       uart_buf_len = sprintf(
           uart_buf,
-          "DHCP OK: %s\r\nHTTP server on port 80\r\n",
+          "DHCP OK: %s\r\nHTTPS server on port 443\r\n",
           ip4addr_ntoa(netif_ip4_addr(&gnetif)));
       HAL_UART_Transmit(&huart3, (uint8_t *)uart_buf, uart_buf_len, 100);
     }
